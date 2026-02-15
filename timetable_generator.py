@@ -28,37 +28,46 @@ def generate_rounds(teams):
     """
     Generate a balanced round-robin schedule.
     Uses the 'circle method' so teams don't play back-to-back when possible.
-    Returns a list of rounds, each round being a list of (team1, team2) tuples.
+    Returns a list of dicts: [{"matches": [(t1,t2), ...], "rest": team_or_None}, ...]
     """
     team_list = list(teams)
     n = len(team_list)
+    has_bye = n % 2 == 1
     
     # If odd number of teams, add a BYE
-    if n % 2 == 1:
-        team_list.append(None)  # BYE
+    if has_bye:
+        team_list.append(None)
         n += 1
     
     rounds = []
-    # Fix first team, rotate the rest
     fixed = team_list[0]
     rotating = team_list[1:]
-    num_rotating = len(rotating)  # n - 1
+    num_rotating = len(rotating)
     
     for _ in range(n - 1):
         round_matches = []
+        rest_team = None
+        
         # First match: fixed vs top of rotation
         if fixed is not None and rotating[0] is not None:
             round_matches.append((fixed, rotating[0]))
+        elif rotating[0] is None:
+            rest_team = fixed
+        elif fixed is None:
+            rest_team = rotating[0]
         
-        # Pair from outside in: rotating[1] vs rotating[-1], rotating[2] vs rotating[-2], etc.
+        # Pair from outside in
         for i in range(1, n // 2):
             t1 = rotating[i]
             t2 = rotating[num_rotating - i]
             if t1 is not None and t2 is not None:
                 round_matches.append((t1, t2))
+            elif t1 is None:
+                rest_team = t2
+            elif t2 is None:
+                rest_team = t1
         
-        rounds.append(round_matches)
-        # Rotate: move last element to front
+        rounds.append({"matches": round_matches, "rest": rest_team})
         rotating = [rotating[-1]] + rotating[:-1]
     
     return rounds
@@ -69,6 +78,8 @@ def generate_rounds(teams):
 # ============================================================================
 
 def main():
+    import os
+    
     print("=" * 60)
     print("Groupstage Timetable Generator")
     print("=" * 60)
@@ -85,7 +96,6 @@ def main():
     rows = ws.get_all_values()
     
     # Parse teams into groups
-    headers = rows[0]
     groups = defaultdict(list)
     for row in rows[1:]:
         name = row[0].strip()
@@ -105,49 +115,60 @@ def main():
     
     # Generate timetable
     print("\n[2/3] Generating round-robin timetable...")
-    all_matches = []
+    
+    os.makedirs("output", exist_ok=True)
+    total_matches = 0
     
     for group_name in sorted(groups.keys()):
         team_names = [t["name"] for t in groups[group_name]]
         rounds = generate_rounds(team_names)
         
+        csv_path = f"output/group_{group_name}.csv"
+        csv_rows = []
         match_num = 1
-        for round_idx, round_matches in enumerate(rounds, 1):
-            for t1, t2 in round_matches:
-                all_matches.append({
-                    "Group": group_name,
+        
+        for round_idx, rnd in enumerate(rounds, 1):
+            for t1, t2 in rnd["matches"]:
+                rest_str = rnd["rest"] if rnd["rest"] else ""
+                csv_rows.append({
                     "Round": round_idx,
                     "Match": match_num,
                     "Team 1": t1,
                     "Team 2": t2,
+                    "Resting": rest_str,
                 })
                 match_num += 1
         
-        total = len(team_names) * (len(team_names) - 1) // 2
-        print(f"  Group {group_name}: {len(team_names)} teams, {total} matches across {len(rounds)} rounds")
-    
-    # Write CSV
-    print(f"\n[3/3] Writing to {OUTPUT_CSV}...")
-    with open(OUTPUT_CSV, "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=["Group", "Round", "Match", "Team 1", "Team 2"])
-        writer.writeheader()
-        writer.writerows(all_matches)
-    
-    print(f"  Written {len(all_matches)} matches")
+        with open(csv_path, "w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=["Round", "Match", "Team 1", "Team 2", "Resting"])
+            writer.writeheader()
+            writer.writerows(csv_rows)
+        
+        num_matches = len(team_names) * (len(team_names) - 1) // 2
+        total_matches += num_matches
+        print(f"  Group {group_name}: {len(team_names)} teams, {num_matches} matches → {csv_path}")
     
     # Summary
+    print(f"\n[3/3] Done! {total_matches} total matches written.")
     print("\n" + "=" * 60)
     print("Timetable Preview:")
     print("=" * 60)
-    current_group = None
-    for m in all_matches:
-        if m["Group"] != current_group:
-            current_group = m["Group"]
-            print(f"\n--- Group {current_group} ---")
-        print(f"  Round {m['Round']}, Match {m['Match']}: {m['Team 1']}  vs  {m['Team 2']}")
+    
+    for group_name in sorted(groups.keys()):
+        team_names = [t["name"] for t in groups[group_name]]
+        rounds = generate_rounds(team_names)
+        
+        print(f"\n--- Group {group_name} ({len(team_names)} teams) ---")
+        match_num = 1
+        for round_idx, rnd in enumerate(rounds, 1):
+            rest_label = f"  [REST: {rnd['rest']}]" if rnd["rest"] else ""
+            print(f"  Round {round_idx}:{rest_label}")
+            for t1, t2 in rnd["matches"]:
+                print(f"    Match {match_num}: {t1}  vs  {t2}")
+                match_num += 1
     
     print("\n" + "=" * 60)
-    print(f"Done! Output saved to: {OUTPUT_CSV}")
+    print("Output files saved to: output/")
     print("=" * 60)
 
 
