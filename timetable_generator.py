@@ -19,6 +19,7 @@ SERVICE_ACCOUNT_FILE = "gen-lang-client-0890515948-9d584c688878.json"
 SHEET_ID = "1_lLJHsz4tFLfDoeZw81U_-iA7U6VdkvCnVVwpg001jk"
 SHEET_NAME = "[#1.1] Groupstage backend"
 OUTPUT_CSV = "timetable.csv"
+TIMETABLE_SHEET_NAME = "[#2.1] Groupstage Timetable"
 
 # ============================================================================
 # ROUND-ROBIN SCHEDULING
@@ -71,6 +72,78 @@ def generate_rounds(teams):
         rotating = [rotating[-1]] + rotating[:-1]
     
     return rounds
+
+
+# ============================================================================
+# SHEET WRITER
+# ============================================================================
+
+def col_to_letter(col_index):
+    """Convert 0-based column index to a column letter (A, B, ..., Z, AA, ...)."""
+    result = ""
+    idx = col_index
+    while idx >= 0:
+        result = chr(idx % 26 + ord('A')) + result
+        idx = idx // 26 - 1
+    return result
+
+
+def write_timetable(gc, groups):
+    """
+    Write the generated round-robin matchups into the
+    [#2.1] Groupstage Timetable sheet.
+    """
+    ws = gc.open_by_key(SHEET_ID).worksheet(TIMETABLE_SHEET_NAME)
+
+    # Group letter -> 0-based start column index
+    # Baron=B(1), Elder=J(9), Herald=R(17), Drake=Z(25)
+    group_columns = {
+        "B": 1,
+        "E": 9,
+        "H": 17,
+        "D": 25,
+    }
+
+    # Column offsets within each group section
+    BLUE_TEAM_OFF = 0   # merged with +1
+    BLUE_SCORE_OFF = 2
+    RED_SCORE_OFF = 4
+    RED_TEAM_OFF = 5    # merged with +6
+
+    ROUND_1_ROW = 8     # first match row
+    ROUND_GAP = 3       # rows between round starts (matches + header row)
+
+    updates = []
+
+    for group_letter, start_col in group_columns.items():
+        if group_letter not in groups:
+            print(f"  ⚠  Group {group_letter} not found in backend, skipping")
+            continue
+
+        team_short_names = [t["short_name"] for t in groups[group_letter]]
+        rounds = generate_rounds(team_short_names)
+
+        for round_idx, rnd in enumerate(rounds):
+            round_start_row = ROUND_1_ROW + round_idx * ROUND_GAP
+
+            for match_idx, (t1, t2) in enumerate(rnd["matches"]):
+                row = round_start_row + match_idx
+
+                blue_col = col_to_letter(start_col + BLUE_TEAM_OFF)
+                blue_score_col = col_to_letter(start_col + BLUE_SCORE_OFF)
+                red_score_col = col_to_letter(start_col + RED_SCORE_OFF)
+                red_col = col_to_letter(start_col + RED_TEAM_OFF)
+
+                updates.append({"range": f"{blue_col}{row}", "values": [[t1]]})
+                updates.append({"range": f"{blue_score_col}{row}", "values": [[0]]})
+                updates.append({"range": f"{red_score_col}{row}", "values": [[0]]})
+                updates.append({"range": f"{red_col}{row}", "values": [[t2]]})
+
+    if updates:
+        ws.batch_update(updates, value_input_option="USER_ENTERED")
+        print(f"  ✓ Wrote {len(updates)} cells to '{TIMETABLE_SHEET_NAME}'")
+    else:
+        print("  ⚠  No updates to write")
 
 
 # ============================================================================
@@ -148,8 +221,12 @@ def main():
         total_matches += num_matches
         print(f"  Group {group_name}: {len(team_names)} teams, {num_matches} matches → {csv_path}")
     
+    # Write to Google Sheet
+    print("\n[3/4] Writing to Google Sheet...")
+    write_timetable(gc, groups)
+
     # Summary
-    print(f"\n[3/3] Done! {total_matches} total matches written.")
+    print(f"\n[4/4] Done! {total_matches} total matches written.")
     print("\n" + "=" * 60)
     print("Timetable Preview:")
     print("=" * 60)
